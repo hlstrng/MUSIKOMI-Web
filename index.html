@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; frame-src https://www.youtube.com https://music.yandex.ru https://vkvideo.ru https://vk.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>MUSIKOMI Web · Медиатека</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header><img src="logo.svg" alt="MUSIKOMI" width="172"><small>WEB</small><span id="state" role="status">Загрузка…</span><button id="connect">Подключить папку</button></header>
+<main>
+<section class="hero">
+<div class="intro"><small>МЕДИАТЕКА</small><h1>Что послушаем?</h1>
+<p>Вставьте ссылку на трек Яндекс Музыки, YouTube или VK Видео.</p>
+<form id="add"><input required type="url" aria-label="Ссылка на трек" placeholder="https://…" id="link"><button class="gold">Открыть</button></form>
+<div id="pinbar" hidden><input id="title" placeholder="Название трека" maxlength="160" aria-label="Название трека"><button id="pin">Закрепить</button></div></div>
+<div id="player"><div class="vinyl"><i>♪</i></div></div>
+</section>
+<nav aria-label="Разделы"></nav>
+<section id="content"></section>
+<footer>Данные хранятся в этом браузере и выбранной папке. <button id="help">Как подключить Desktop?</button></footer>
+</main>
+<dialog id="sync">
+<button class="close" aria-label="Закрыть">×</button>
+<h2>Синхронизация</h2>
+<p>1. В лаунчере 2.3.x откройте «Настройки» → «Синхронизация с Web». Выберите папку и закройте лаунчер.</p>
+<p>2. Нажмите «Выбрать папку» и разрешите доступ только к созданной папке <b>MUSIKOMI Sync</b>.</p>
+<p>3. После изменений дождитесь отметки «Сохранено». При следующем запуске Desktop прочитает их. Используйте версии по очереди.</p>
+<p id="info"></p>
+<div class="actions"><button id="pick" class="gold">Выбрать папку</button><button id="now">Синхронизировать</button><button id="off">Отключить</button></div>
+</dialog>
+</body></html>

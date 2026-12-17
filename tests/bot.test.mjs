@@ -1,0 +1,66 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {command,Twitch} from "../twitch.js";
+import {identify,insert,checkOrder} from "../orders.js";
+import {empty,merge} from "../sync.js";
+globalThis.sessionStorage={getItem:()=>null};
+const chat="channel.chat.message", points="channel.channel_points_custom_reward_redemption.add";
+const msg={message_id:"message",message:{text:"!м.трек"},chatter_user_id:"viewer"};
+const redemption={id:"one",reward:{id:"reward"}};
+function client(session,rows,log) {
+  const b=new Twitch({state(){},answer:(t,u)=>command(t,u,[],null,[]),order:()=>log.push(session+" order")});
+  Object.assign(b,{id:"42",running:true,session,reward:"reward"});
+  b.api=async(path,q)=>{
+    if (path==="eventsub/subscriptions") {
+      assert.equal(q.type,points);
+      return q.after?{data:rows.slice(1)}:{data:rows.slice(0,1),pagination:{cursor:"next"}};
+    }
+    log.push(session+" "+path);
+    return {data:[{is_sent:true}]};
+  };
+  return b;
+}
+const row=(session_id,created_at)=>({transport:{session_id},created_at,status:"enabled",condition:{broadcaster_user_id:"42"}});
+for (const [first,second,winner] of [["01","02","web"],["02","01","desktop"],["01","01","desktop"]]) {
+  test("Единственный ответ и заказ "+first+"/"+second,async()=>{
+    const rows=[{...row("old","00"),status:"disabled"},row("web",first),row("desktop",second),{...row("other","00"),condition:{broadcaster_user_id:"99"}}];
+    const log=[];
+    for (const id of ["web","desktop"]) {
+      const b=client(id,rows,log);
+      await Promise.allSettled([1,2].flatMap(()=>[b.receive(chat,msg,id),b.receive(points,redemption,id)]));
+      await b.receive(chat,msg,"stale");
+      if (id!==winner) await b.stop();
+    }
+    assert.deepEqual(log.sort(),[winner+" chat/messages",winner+" order"]);
+  });
+}
+test("Потеря подписки и сбой API блокируют действия",async()=>{
+  const log=[], b=client("web",[],log);
+  await assert.rejects(b.receive(chat,msg,"web"));
+  b.api=async()=>{throw Error("offline")};
+  await assert.rejects(b.receive(points,redemption,"web"));
+  assert.deepEqual(log,[]);
+});
+test("Пять команд, бан, лимиты и приоритет",()=>{
+  const order={...identify("https://youtu.be/abcdefghijk"),twitch_user_id:"5",twitch_login:"test",id:"a",duration:301,views:5000,points:5,status:"completed"};
+  for(const name of ["трек","очередь","рейтинг","профиль","место"]) assert.ok(command("!М."+name,"5",[order],order,[order]));
+  assert.equal(command("!м.тест","5",[],null,[]),"");
+  assert.throws(()=>identify("https://youtube.com.example.org/watch?v=abcdefghijk"));
+  const setting=k=>({source_youtube:"1",youtube_min_views:1000,youtube_max_minutes:5})[k];
+  assert.ok(checkOrder(order,setting,()=>false));
+  order.duration=300;
+  assert.ok(checkOrder(order,setting,()=>true));
+  assert.equal(checkOrder(order,setting,()=>false),"");
+  order.status="queued";
+  const list=[];
+  assert.ok(insert(list,order));
+  assert.equal(insert(list,order),false);
+  insert(list,{id:"b",donation:true});
+  assert.equal(list[0].id,"b");
+});
+test("Удалённая история не восстанавливается",()=>{
+  const a=empty(),b=empty();
+  a.history.x={time:1,value:{id:"x"}};
+  b.history.x={time:2,value:null};
+  assert.equal(merge(b,a).history.x.value,null);
+});

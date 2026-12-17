@@ -59,7 +59,7 @@ export async function exchange(local, dir) {
     await stream.abort().catch(()=>{});
     throw error;
   }
-  return {dir, id:desktop.id, data, updated};
+  return {...local,dir, id:desktop.id, data, updated,pending:false};
 }
 
 function transaction(db, value) {
@@ -81,11 +81,21 @@ export async function openLibrary(onChange) {
   });
   const channel = new BroadcastChannel("musikomi-changes");
   channel.onmessage = async ()=>onChange(await transaction(db));
-  async function update(edit, dir, interactive=false) {
+  async function update(edit, dir, interactive=false, mutateOrders) {
     if (dir && interactive && await dir.requestPermission(permission) !== "granted")
       throw Error("Разрешите запись в папку");
     await navigator.locks.request("musikomi-web-sync",async ()=>{
       let local = await transaction(db) ?? {data:empty()};
+      if (mutateOrders) {
+        local.orders ??= [];
+        mutateOrders(local.orders,local.data);
+        if (!edit) {
+          await transaction(db,local);
+          onChange(local);
+          channel.postMessage(true);
+          return;
+        }
+      }
       if (edit) {
         const data = merge(local.data);
         edit((group,key,value)=>{

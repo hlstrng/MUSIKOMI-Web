@@ -1,9 +1,12 @@
+import {Twitch,command} from "./twitch.js";
+import {Overlay} from "./obs.js";
+import {media,identify,checkOrder,insert,enrich,bridge,playlist,diskAudio,isDisk} from "./orders.js";
 import {openLibrary} from "./sync.js";
 
 const $ = id => document.getElementById(id);
 const content = $("content");
-const tabs = ["Плейлисты","История","Статистика","Бан-лист","Настройки"];
-let tab = 0, profile, update, current;
+const tabs = ["Плейлисты","История","Статистика","Бан-лист","Настройки","Очередь","Аккаунты и OBS","Журнал"];
+let tab = 5, profile, update, current;
 
 function element(tag,text,cls) {
   const node = document.createElement(tag);
@@ -26,7 +29,7 @@ function row(title,subtitle,...actions) {
 function report(error) {
   if (error.name === "AbortError") return;
   const message = error.name === "NotFoundError" ? "Выберите папку MUSIKOMI Sync с файлом desktop.json" : error.message;
-  $("state").textContent = message;
+  notify(message);
   $("info").textContent = message;
 }
 function save(edit) {
@@ -36,43 +39,198 @@ function records(group) {
   return Object.entries(profile.data[group]).filter(([,r])=>r.value!==null)
     .map(([k,r])=>[k,r.value]);
 }
-function media(link) {
-  const u = new URL(link);
-  const host = u.hostname.replace(/^(www|m)\./,"");
-  const path = u.pathname;
-  if (["youtube.com","youtu.be","music.youtube.com"].includes(host)) {
-    const id = host==="youtu.be" ? path.slice(1) : u.searchParams.get("v") || path.match(/^\/(?:shorts|embed|live)\/([^/]+)/)?.[1];
-    if (id && /^[\w-]{11}$/.test(id)) return {VideoId:"youtube:"+id,
-      VideoUrl:"https://www.youtube.com/watch?v="+id, EmbedUrl:"https://www.youtube.com/embed/"+id};
+let playing=null, background=null, suspended=null, autoplay=true, playbackVersion=0;
+function control(action="volume",level) {
+  const audio=$("player").querySelector("audio");
+  if (audio) {
+    audio.volume=(level??Number(setting("Volume")))/100;
+    if (action==="pause") audio.pause();
+    if (action==="play") audio.play().catch(()=>notify("Запустите аудио вручную"));
+    return;
   }
-  const track = path.match(/^(?:\/album\/(\d+))?\/track\/(\d+)\/?$/);
-  if (host==="music.yandex.ru" && track) {
-    return {MusicUrl:"https://music.yandex.ru"+path, frame:"https://music.yandex.ru/iframe/#track/"+track[2]+(track[1]?"/"+track[1]:"")};
+  const frame=$("player").querySelector("iframe");
+  if (!frame) return;
+  const volume=level??Number(setting("Volume"));
+  const origin=new URL(frame.src).origin;
+  frame.contentWindow.postMessage({kind:"musikomi-control",action,volume:volume/100},origin);
+  if (origin==="https://www.youtube.com") {
+    const send=(func,args=[])=>frame.contentWindow.postMessage(JSON.stringify({event:"command",func,args}),origin);
+    if (!frame.dataset.listening) {
+      frame.contentWindow.postMessage(JSON.stringify({event:"listening",id:1}),origin);
+      send("addEventListener",["onStateChange"]);
+      frame.dataset.listening="true";
+    }
+    send("setVolume",[volume]);
+    if (action==="pause"||action==="play") send(action+"Video");
   }
-  const vk = path.match(/^\/(?:video|clip)(-?\d+)_(\d+)/);
-  if (["vk.com","vkvideo.ru","vk.ru"].includes(host) && vk) {
-    return {VideoId:"vk:"+vk[1]+"_"+vk[2],VideoUrl:"https://vkvideo.ru/video"+vk[1]+"_"+vk[2],
-      EmbedUrl:"https://vkvideo.ru/video_ext.php?oid="+vk[1]+"&id="+vk[2]};
-  }
-  throw Error("Нужна ссылка на отдельный трек или видео");
 }
-function play(link,name,embed) {
+function overlay() {
+  const style=Object.fromEntries(settings.map(([key])=>[key,setting(key)]));
+  obs.show(playing?.id && !playing.background ? playing:null,style);
+}
+function display(order,existing=null) {
+  const track=order.disk?{}:media(order.url);
+  const version=++playbackVersion;
+  playing=order;
+  const frame=existing||element(order.disk?"audio":"iframe");
+  frame.title=order.title;
+  frame.allow="autoplay; encrypted-media; fullscreen";
+  if (!existing && order.disk) {
+    frame.controls=true;
+    frame.volume=Number(setting("Volume"))/100;
+    frame.onended=()=>next().catch(report);
+    frame.onerror=()=>notify("Браузер не смог воспроизвести файл с Диска.");
+    diskAudio(order.url,order.disk).then(url=>{
+      if(version!==playbackVersion) return;
+      frame.src=url;
+      control("play");
+    }).catch(report);
+  } else if (!existing) {
+    let source=track.frame||track.EmbedUrl;
+    if (track.VideoId?.startsWith("vk:") && /^https:\/\/(vk\.com|vkvideo\.ru)\/video_ext\.php\?/.test(order.embed))
+      source=order.embed;
+    const url=new URL(source);
+    if (track.VideoId) {
+      url.searchParams.set("autoplay","1");
+      if (track.VideoId.startsWith("youtube:")) {
+        url.searchParams.set("enablejsapi","1");
+        url.searchParams.set("origin",location.origin);
+      }
+    }
+    frame.onload=()=>{delete frame.dataset.listening;if(version===playbackVersion) control("play");};
+    frame.src=url.href;
+  }
+  if (!existing) $("player").replaceChildren(frame);
+  $("pinbar").hidden=!!order.disk;
+  $("link").value=order.url;
+  $("title").value=order.title;
+  $("song").textContent=order.title;
+  $("source").textContent=order.background?"ПЛЕЙЛИСТ":order.id?"ЗАКАЗ":"ПЛЕЕР";
+  $("artist").textContent=[order.artists,order.twitch_login].filter(Boolean).join(" · ")||new URL(order.url).hostname;
+  delete track.frame;
+  current=track;
+  overlay();
+  if (existing) control("play");
+}
+function silence() {
+  ++playbackVersion;
+  playing=null;
+  $("player").replaceChildren();
+  $("song").textContent="Что послушаем?";
+  $("artist").textContent="Яндекс Музыка · YouTube · VK Видео";
+  $("source").textContent="ПЛЕЕР";
+  $("pinbar").hidden=true;
+  overlay();
+}
+function queued() {return (profile.orders||[]).filter(o=>o.status==="queued" && (!o.channel || (bot.running && o.channel===bot.id)));}
+function ordersEdit(fn) {return update(null,undefined,false,fn);}
+async function leaveCurrent() {
+  if (!playing?.id) return;
+  const id=playing.id;
+  await ordersEdit(list=>{
+    const item=list.find(o=>o.id===id);
+    if (item) item.status="played";
+  });
+}
+async function play(link,name,embed) {
   try {
-    const track = media(link);
-    const frame = element("iframe");
-    frame.title = name || "Плеер";
-    frame.allow = "autoplay; encrypted-media; fullscreen";
-    frame.src = track.frame || track.EmbedUrl;
-    if (track.VideoId?.startsWith("vk:") && /^https:\/\/(vk\.com|vkvideo\.ru)\/video_ext\.php\?/.test(embed))
-      frame.src = embed;
-    $("player").replaceChildren(frame);
-    $("pinbar").hidden = false;
-    $("link").value = track.MusicUrl || track.VideoUrl;
-    $("title").value = name || track.VideoId || "Яндекс Музыка";
-    delete track.frame;
-    current = track;
-  } catch { alert("Проверьте ссылку. Поддерживаются отдельные треки Яндекс Музыки и видео YouTube или VK."); }
+    const order=identify(link);
+    if (name) order.title=name;
+    order.embed=embed;
+    await leaveCurrent();
+    background=null;
+    suspended?.frame.remove();
+    suspended=null;
+    display(order);
+    enrich(order,extension).then(()=>{
+      if (playing===order && !name) {
+        $("song").textContent=order.title;
+        $("title").value=order.title;
+        $("artist").textContent=order.artists||new URL(order.url).hostname;
+      }
+    }).catch(()=>{});
+  } catch(e) {report(e);}
 }
+function playBackground() {
+  const track=background.tracks[background.index];
+  const order=isDisk(background.link)?{disk:track.Path,url:background.link}:identify(track.MusicUrl||track.VideoUrl);
+  display({...order,background:true,title:track.Name,artists:track.Artist,embed:track.EmbedUrl});
+}
+async function startOrder(id) {
+  const order=profile.orders.find(o=>o.id===id);
+  if (!order) return;
+  if (order.channel && (order.channel!==bot.id || !bot.running)) throw Error("Запустите бота на канале заказа");
+  media(order.url);
+  if (playing?.background) {
+    control("pause");
+    const frame=$("player").querySelector("iframe,audio");
+    frame.hidden=true;
+    if (document.body.moveBefore) {
+      document.body.moveBefore(frame,null);
+      suspended={frame,order:playing};
+    }
+  }
+  await ordersEdit(list=>{
+    for (const o of list) {
+      if (o.id===id) o.status="playing";
+      else if (o.status==="playing") o.status="played";
+    }
+  });
+  display(order);
+}
+let advancing=false;
+async function next() {
+  if (advancing) return;
+  advancing=true;
+  try {
+    if (queued().length) return await startOrder(queued()[0].id);
+    await leaveCurrent();
+    if (suspended) {
+      const {frame,order}=suspended;
+      suspended=null;
+      frame.hidden=false;
+      $("player").replaceChildren();
+      $("player").moveBefore(frame,null);
+      display(order,frame);
+    } else if (background) {
+      if (playing?.background) background.index=(background.index+1)%background.tracks.length;
+      playBackground();
+    } else silence();
+  } finally {advancing=false;}
+}
+window.addEventListener("message",e=>{
+  const frame=$("player").querySelector("iframe");
+  if (!frame || e.source!==frame.contentWindow || e.origin!==new URL(frame.src).origin) return;
+  let m=e.data;
+  if (typeof m==="string") {try {m=JSON.parse(m);}catch{return;}}
+  if (m?.kind==="musikomi-media" && m.event==="blocked") notify("Нажмите воспроизведение внутри плеера.");
+  if ((m?.kind==="musikomi-media" && m.event==="end") ||
+      (e.origin==="https://www.youtube.com" && m?.event==="onStateChange" && m.info===0)) next().catch(report);
+});
+$("next").onclick=()=>next().catch(report);
+$("silence").onclick=async()=>{
+  await leaveCurrent();
+  background=null;
+  suspended?.frame.remove();
+  suspended=null;
+  silence();
+};
+$("compact").onclick=()=>document.body.classList.toggle("mini");
+$("queueLink").onclick=async()=>{
+  try {
+    const order=identify($("link").value.trim());
+    order.id="manual:"+crypto.randomUUID();
+    order.twitch_login="Вручную";
+    order.twitch_user_id="manual";
+    order.points=0;
+    order.date=new Date().toISOString();
+    order.status="queued";
+    if (playing?.url===order.url && $("title").value) order.title=$("title").value;
+    tab=5;
+    await ordersEdit(list=>insert(list,order));
+    if (autoplay && (!playing || playing.background)) await next();
+  } catch(e){report(e);}
+};
 $("add").onsubmit = event=>{event.preventDefault();play($("link").value.trim());};
 $("pin").onclick = ()=>{
   const Link = current.MusicUrl || current.VideoUrl;
@@ -85,7 +243,7 @@ $("pin").onclick = ()=>{
 
 const settings = [
   ["LiquidGlass","Жидкое стекло",false],["WheelVolume","Громкость колёсиком",false],
-  ["Volume","Громкость Desktop",100,0,100],["reward_title","Название награды","Заказать трек"],
+  ["Volume","Громкость",100,0,100],["reward_title","Название награды","Заказать трек"],
   ["reward_cost","Цена в баллах",500,1,1e9],
   ["source_yandex","Заказы Яндекс Музыки",true],["source_youtube","Заказы YouTube",false],
   ["source_vk","Заказы VK",false],["youtube_min_views","YouTube · минимум просмотров",1000,0,1e10],
@@ -119,30 +277,349 @@ function showSettings() {
     row(label,"",input);
   }
 }
-function ban(kind,id,label) {
-  if (confirm("Добавить в бан-лист для будущих заказов? "+label))
-    save(set=>set("bans",kind+":"+id,label));
+let extension=null, donationBusy=false, releaseLock, runningTask=false;
+const journal=[];
+function notify(text) {
+  $("notice").textContent=text;
+  $("notice").hidden=false;
+  clearTimeout(notify.timeout);
+  notify.timeout=setTimeout(()=>$("notice").hidden=true,9000);
+  journal.unshift([new Date().toLocaleTimeString("ru"),text]);
+  if (journal.length>250) journal.pop();
+  if (tab===7) render();
+}
+function setting(key) {
+  if (key==="donationMinimum") return Number(localStorage.daMin||50);
+  return profile?.data.settings[key]?.value ?? settings.find(([name])=>name===key)?.[2];
+}
+function state() {
+  $("account").textContent=bot.loginName?"Twitch · "+bot.loginName:"Twitch";
+  $("auth").textContent=bot.id?"Выйти":"Войти в Twitch";
+  $("auth").disabled=bot.running;
+  $("run").disabled=!bot.id || runningTask;
+  $("run").textContent=bot.running?"Остановить":"Запустить";
+  $("botState").textContent=!bot.running?"Бот остановлен":!bot.session?"Подключение…":bot.reward?"Чат и заказы активны":"Чат подключён";
+  $("botState").dataset.on=String(!!bot.session);
+  if (!bot.running && !runningTask) {releaseLock?.();releaseLock=null;}
+}
+const bot=new Twitch({state,setting,error:report,order:receiveOrder,
+  outstanding:(channel,reward)=>(profile.orders||[]).filter(o=>o.channel===channel && o.reward===reward),
+  reconcile:async(order,status)=>{
+    const closed={...order,status:status==="FULFILLED"?"completed":"cancelled",date:new Date().toISOString()};
+    await update(set=>set("history",order.id,closed),undefined,false,list=>{
+      const i=list.findIndex(o=>o.id===order.id);
+      if (i>=0) list.splice(i,1);
+    });
+    if (playing?.id===order.id) silence();
+    notify("Статус заказа обновлён из Twitch · "+order.title);
+  },
+  answer:(text,user)=>{
+  if (!text.trim().toLowerCase().startsWith("!м.")) return "";
+  return command(text,user,queued().filter(o=>!o.channel||o.channel===bot.id),playing?.id && (!playing.channel || playing.channel===bot.id)?playing:null,
+    [...records("history").map(([,v])=>v),...(profile.orders||[])].filter(o=>!o.channel||o.channel===bot.id));
+}});
+const obs=new Overlay(notify);
+async function startBot() {
+  if (runningTask) return;
+  runningTask=true;
+  state();
+  try {
+    if (bot.running) return await bot.stop();
+    await new Promise((resolve,reject)=>{
+      navigator.locks.request("musikomi-bot-"+bot.id,{ifAvailable:true},async lock=>{
+        if (!lock) return reject(Error("Бот уже запущен в другой вкладке"));
+        const held=new Promise(done=>{releaseLock=done;});
+        try {await bot.start();resolve();await held;}
+        catch(e) {releaseLock=null;reject(e);}
+      }).catch(reject);
+    });
+  } catch(e) {report(e);}
+  finally {runningTask=false;state();}
+}
+$("run").onclick=startBot;
+$("auth").onclick=async()=>{
+  if (bot.id) {
+    bot.setTokens(null);
+    bot.id=bot.loginName=null;
+    state();
+    return;
+  }
+  $("auth").disabled=true;
+  try {
+    await bot.login((code,url)=>{
+      $("code").textContent=code;
+      const target=new URL(url);
+      if (target.protocol!=="https:" || !["www.twitch.tv","twitch.tv"].includes(target.hostname)) throw Error("Проверьте адрес Twitch");
+      $("activate").href=target.href;
+      $("signin").showModal();
+    });
+    notify("Аккаунт Twitch подключён");
+  } catch(e) {report(e);}
+  finally {$("signin").close();state();}
+};
+$("dismiss").onclick=()=>$("signin").close();
+setInterval(()=>{if(bot.id)bot.validate().catch(report);},3600000);
+window.addEventListener("beforeunload",e=>{
+  if (bot.running) {e.preventDefault();e.returnValue=true;}
+});
+window.addEventListener("pagehide",()=>{
+  if (bot.running) bot.stop().catch(()=>{});
+  obs.show(null,{});
+});
+const busy=new Set();
+async function finish(id,cancel) {
+  const order=profile.orders?.find(o=>o.id===id);
+  if (!order || busy.has(id)) return;
+  busy.add(id);
+  try {
+    if (order.reward) await bot.finish(order,cancel);
+    const closed={...order,status:cancel?"cancelled":"completed",date:new Date().toISOString()};
+    await update(set=>set("history",id,closed),undefined,false,list=>{
+      const index=list.findIndex(o=>o.id===id);
+      if (index!==-1) list.splice(index,1);
+    }).catch(error=>{
+      if (!profile.data.history[id]?.value) throw error;
+      report(error);
+    });
+    if (playing?.id===id) {silence();if(autoplay)await next();}
+    if (order.reward && cancel) await bot.send("@"+order.twitch_login+", заказ отменён. Баллы возвращены.");
+  } finally {busy.delete(id);}
+}
+async function receiveOrder(event,donation=false) {
+  const id=event.id;
+  if (profile.data.history[id] || profile.orders?.some(o=>o.id===id)) return;
+  const order={id,channel:donation?null:bot.id,twitch_user_id:event.user_id,twitch_login:event.user_login,
+    points:donation?0:event.reward.cost,reward:donation?null:event.reward.id,donation:donation||null,
+    date:event.redeemed_at||new Date().toISOString(),status:"queued"};
+  let reason="";
+  try { Object.assign(order,identify(event.user_input.trim())); }
+  catch { reason="Укажите ссылку на один трек или видео"; }
+  if (!reason) {
+    try { await enrich(order,extension); }
+    catch { notify("Не удалось загрузить метаданные. Проверьте доступность трека."); }
+    reason=checkOrder(order,setting,key=>!!profile.data.bans[key]?.value);
+  }
+  if (reason) {
+    if (donation) {notify("DonationAlerts · "+reason);return;}
+    await bot.finish(order,true);
+    await bot.send("@"+order.twitch_login+", "+reason+". Баллы возвращены.").catch(report);
+    return;
+  }
+  if (order.reward) await bot.guard();
+  let added=false;
+  await ordersEdit((list,data)=>{if (!data.history[id]) added=insert(list,order);});
+  if (!added) return;
+  notify("Заказ от "+order.twitch_login+" · "+order.title);
+  if (autoplay && (!playing || playing.background)) await next();
+  if (order.reward) await bot.send("@"+order.twitch_login+", трек добавлен: "+order.title);
+}
+function showQueue() {
+  const orders=profile.orders||[];
+  const actions=element("div",undefined,"actions");
+  actions.append(button(autoplay?"Автопуск ✓":"Автопуск",()=>{
+    autoplay=!autoplay;
+    localStorage.setItem("musikomi.autoplay",String(autoplay));
+    render();
+  }));
+  if (orders.length) for (const cancel of [false,true]) actions.append(button(cancel?"Отменить все":"Выполнить все",async()=>{
+    if (!confirm(cancel?"Отменить все заказы и вернуть баллы Twitch?":"Отметить все заказы выполненными?")) return;
+    const previous=autoplay;
+    autoplay=false;
+    try {
+      for (const item of orders) await finish(item.id,cancel);
+    } catch(e){report(e);}
+    finally {autoplay=previous;render();}
+  }));
+  content.append(actions);
+  if (!orders.length) content.append(element("p","Очередь пуста. Добавьте ссылку или запустите бота Twitch.","empty"));
+  for (const o of orders) {
+    const buttons=[];
+    if (o.status==="queued") for (const delta of [-1,1]) {
+      const move=button(delta<0?"↑":"↓",()=>ordersEdit(list=>{
+        const i=list.findIndex(item=>item.id===o.id);
+        const waiting=list.filter(item=>item.status==="queued");
+        const other=waiting[waiting.findIndex(item=>item.id===o.id)+delta];
+        const j=list.indexOf(other);
+        if (i>=0 && j>=0) [list[i],list[j]]=[list[j],list[i]];
+      }).catch(report));
+      move.title=delta<0?"Выше":"Ниже";
+      buttons.push(move);
+    }
+    const position=queued().findIndex(item=>item.id===o.id)+1;
+    const badge=o.channel && (!bot.running || o.channel!==bot.id)?"Подключите канал заказа":position?"№ "+position:o.status==="playing" && playing?.id===o.id?"В плеере":"Ожидает решения";
+    row(o.title,[badge,o.twitch_login,o.donation||o.points+" баллов"].join(" · "),...buttons,
+      button("▶",()=>startOrder(o.id).catch(report)),button("Выполнить",()=>finish(o.id,false).catch(report)),
+      button("Отменить",()=>finish(o.id,true).catch(report)),button("Бан",()=>ban("user",o.twitch_user_id,o.twitch_login)));
+  }
+}
+async function pollDonations() {
+  const account=sessionStorage.daAccount;
+  if (!account || donationBusy || !extension) return;
+  donationBusy=true;
+  try {
+    await navigator.locks.request("musikomi-da",{ifAvailable:true},async lock=>{
+      if (!lock) return;
+      const key="musikomi.donation."+account;
+      const cursor=Number(localStorage.getItem(key)||0);
+      const pending=[];
+      for(let page=1;;page++) {
+        const {rows,more}=await bridge("donations",{page});
+        if (!localStorage.getItem(key)) {
+          localStorage.setItem(key,String(Math.max(0,...rows.map(o=>Number(o.id)))));
+          return;
+        }
+        pending.push(...rows.filter(o=>Number(o.id)>cursor));
+        if (!more || !rows.length || rows.some(o=>Number(o.id)<=cursor)) break;
+      }
+      for(const d of pending.sort((a,b)=>a.id-b.id)) {
+        const link=d.message?.match(/https?:\/\/[^\s]+/)?.[0];
+        if (link && d.currency==="RUB" && Number(d.amount)>=Number(setting("donationMinimum"))) {
+          const user=d.username||"Аноним";
+          await receiveOrder({id:"donationalerts:"+account+":"+d.id,user_login:user,user_id:"da:"+user,user_input:link},
+            d.amount+" "+d.currency);
+        }
+        localStorage.setItem(key,String(d.id));
+      }
+    });
+  } catch(e){report(e);}
+  finally {donationBusy=false;}
+}
+function showAccounts() {
+  content.append(element("h3","Twitch"),element("p","Команды чата · !м.трек · !м.очередь · !м.место · !м.рейтинг · !м.профиль"));
+  row(bot.loginName||"Вход через Twitch","Остановите бота перед закрытием страницы. Вход действует в этой вкладке.",
+    button("Применить награду",()=>bot.configure().then(()=>{state();return bot.recover();}).catch(report)));
+  const input=(placeholder,type="text")=>{
+    const field=element("input");
+    field.type=type;
+    field.placeholder=placeholder;
+    field.setAttribute("aria-label",placeholder);
+    return field;
+  };
+  content.append(element("h3","OBS Studio"));
+  const widgetUrl=new URL("widget.html",location.href).href;
+  const password=input("Пароль OBS","password");
+  row("Виджет OBS","Скопируйте ссылку в источник «Браузер» размером 2100 × 300.",
+    button("Скопировать",()=>navigator.clipboard.writeText(widgetUrl).then(()=>notify("Ссылка скопирована")).catch(report)),
+    button("Предпросмотр",()=>window.open(widgetUrl,"_blank","noopener")));
+  row("OBS WebSocket","В OBS откройте «Сервис» → «Настройки сервера WebSocket», включите сервер на порту 4455. Пароль используется только при подключении.",password,
+    button("Подключить",()=>{obs.connect(password.value);password.value="";}),button("Отключить",()=>obs.disconnect()));
+  content.append(element("h3","Расширение браузера"));
+  const download=element("a","Скачать исходники расширения ↗");
+  download.href="https://github.com/hlstrng/MUSIKOMI-Web/archive/refs/heads/main.zip";
+  content.append(download,element("p",extension?"Расширение подключено":"Для управления встроенными плеерами, проверки видео и DonationAlerts распакуйте архив. В Chrome или Edge откройте «Расширения», включите режим разработчика, нажмите «Загрузить распакованное расширение», выберите папку extension и обновите сайт."));
+  const key=input("Ключ YouTube Data API","password");
+  row("YouTube","Без расширения для проверки просмотров и длительности можно использовать свой ключ API на время сеанса.",key,
+    button("Применить",()=>{sessionStorage.youtubeKey=key.value.trim();key.value="";notify("Настройки YouTube сохранены в этой вкладке");}));
+  content.append(element("h3","DonationAlerts"));
+  const id=input("Client ID");
+  const minimum=input("Минимум ₽","number");
+  minimum.min=1;minimum.value=setting("donationMinimum");
+  row("Минимум в рублях","Донаты с подходящей ссылкой идут перед обычными заказами.",minimum,
+    button("Сохранить",()=>{if(minimum.value && minimum.reportValidity())localStorage.daMin=minimum.value;}));
+  if (!extension) return content.append(element("p","Подключите расширение для входа в DonationAlerts."));
+  row("Адрес возврата для приложения DonationAlerts",extension.redirect,button("Скопировать",()=>navigator.clipboard.writeText(extension.redirect).catch(report)));
+  row(sessionStorage.daAccount?"DonationAlerts подключён":"Вход через DonationAlerts","Введите Client ID своего приложения и подтвердите доступ к донатам.",id,
+    button("Войти",async()=>{
+      try {
+        const me=await bridge("login",{id:id.value.trim()},180000);
+        sessionStorage.daAccount=me.id;
+        await pollDonations();render();
+      } catch(e){report(e);}
+    }),button("Выйти",async()=>{delete sessionStorage.daAccount;await bridge("logout").catch(report);render();}));
+}
+
+async function ban(kind,id,label) {
+  const targets=queued().filter(o=>(kind==="user"?o.twitch_user_id:o.yandex_track_id)===id);
+  if (!confirm("Заблокировать «"+label+"»?"+(targets.length?" Отменить ожидающие заказы ("+targets.length+") и вернуть баллы Twitch?":""))) return;
+  try {
+    await update(set=>set("bans",kind+":"+id,label));
+    for (const o of targets) if (queued().some(q=>q.id===o.id)) await finish(o.id,true);
+  } catch(e) {report(Error("Проверьте бан-лист и оставшиеся заказы. "+e.message));}
 }
 function render() {
   document.body.classList.toggle("glass",profile.data.settings.LiquidGlass?.value===true);
   const nav = document.querySelector("nav");
-  nav.replaceChildren(...tabs.map((label,i)=>{
+  const icons=["M4 5h16M4 11h10M4 17h8M17 13v8l5-4Z","M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2","M5 20V9M12 20V4M19 20v-7","M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M6 6l12 12","M3 7h6m4 0h8M3 17h10m4 0h4M9 4v6m8 4v6","M3 5h18M3 12h18M3 19h18","M3 4h18v13H3zM8 21h8M12 17v4","M4 3h16v18H4zM8 8h8M8 12h8M8 16h4"];
+  nav.replaceChildren(...[5,0,1,2,3,6,7,4].map(i=>{
+    const label=tabs[i];
     const item = button(label,()=>{tab=i;render();});
+    const icon=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    icon.setAttribute("viewBox","0 0 24 24");
+    icon.setAttribute("aria-hidden","true");
+    const path=document.createElementNS(icon.namespaceURI,"path");
+    path.setAttribute("d",icons[i]);
+    path.setAttribute("stroke","currentColor");
+    path.setAttribute("stroke-width","1.7");
+    path.setAttribute("stroke-linecap","round");
+    path.setAttribute("fill","none");
+    icon.append(path);
+    item.prepend(icon);
     item.setAttribute("aria-current",String(i===tab));
     return item;
   }));
   content.replaceChildren(element("h2",tabs[tab]));
-  if (tab===4) return showSettings();
+  if (tab===5) return showQueue();
+  if (tab===6) return showAccounts();
+  if (tab===7) {
+    if (!journal.length) content.append(element("p","Событий пока нет.","empty"));
+    else content.append(button("Скопировать журнал",()=>navigator.clipboard.writeText(journal.map(r=>r.join(" ")).join("\n")).catch(report)));
+    for (const [time,message] of journal) row(message,time);
+    return;
+  }
+  if (tab===4) {
+    showSettings();
+    content.append(element("h2","Информация"));
+    for (const [title,body] of [
+      ["Как отделить музыку от звука рабочего стола в OBS?",
+       "Откройте MUSIKOMI в отдельном браузере и включите музыку. В OBS в панели «Источники» нажмите + → «Захват аудиопотока приложения» и выберите окно этого браузера. Проверьте индикатор в микшере. Если музыка попадает и в «Аудио рабочего стола», отключите его в настройках звука OBS и добавьте игру и другие приложения отдельными источниками. Звук других вкладок того же браузера может попасть в захват."],
+      ["Как оставить музыку в эфире и убрать из записи Twitch?",
+       "В OBS откройте «Настройки» → «Вывод» → «Расширенный» → «Трансляция». Выберите дорожку 1 для эфира и включите дорожку Twitch VOD 2. В расширенных свойствах аудио микшера у музыки оставьте только 1, у микрофона, игры и других нужных источников включите 1 и 2. Проверьте короткую тестовую запись эфира на Twitch."],
+    ]) {
+      const details=element("details");
+      details.append(element("summary",title),element("p",body));
+      if (title.includes("отделить")) {
+        const plugin=element("a","Плагин win-capture-audio для OBS ↗");
+        plugin.href="https://github.com/bozbez/win-capture-audio/releases/latest";
+        plugin.target="_blank";plugin.rel="noopener noreferrer";
+        details.append(plugin);
+      }
+      content.append(details);
+    }
+    return;
+  }
   if (tab===0) {
+    const linkInput=element("input");
+    linkInput.type="url";
+    linkInput.placeholder="Ссылка на плейлист";
+    linkInput.setAttribute("aria-label",linkInput.placeholder);
+    const add=button("Добавить",async()=>{
+      add.disabled=true;
+      try {
+        const album=await playlist(linkInput.value.trim(),extension);
+        if (profile.data.albums[album.Link]?.value && !confirm("Обновить список треков?")) return;
+        await update(set=>set("albums",album.Link,album));
+        notify("Добавлено треков · "+album.Tracks.length);
+      } catch(e) {report(e.name==="TypeError"?Error("Проверьте ссылку и подключите расширение для импорта плейлистов."):e);}
+      finally {add.disabled=false;}
+    });
+    row("Яндекс Музыка и Диск","Публичный плейлист или папка с музыкой",linkInput,add);
     for (const [link,album] of records("albums")) {
       const open = button("Треки",()=>{
         content.replaceChildren(button("← Плейлисты",render),element("h2",album.Name));
         for (const track of album.Tracks) {
           const url = track.VideoUrl || track.MusicUrl;
-          row(track.Name,track.Artist || "",...(url?[button("Открыть",()=>play(url,track.Name,track.EmbedUrl))]:[element("span","Только Desktop")]));
+          row(track.Name,track.Artist || "",...(url?[button("Открыть",()=>play(url,track.Name,track.EmbedUrl))]:isDisk(link)?[button("Открыть",async()=>{await leaveCurrent();suspended?.frame.remove();suspended=null;background=null;display({disk:track.Path,url:link,title:track.Name,artists:"Яндекс Диск"});})]:[element("span","Только лаунчер")]));
         }
       });
-      row(album.Name,"Треков · "+album.Tracks.length,open,button("Открепить",()=>{
+      row(album.Name,"Треков · "+album.Tracks.length,open,button("По кругу",async()=>{
+        const tracks=album.Tracks.filter(t=>t.MusicUrl||t.VideoUrl||isDisk(link)&&t.Path);
+        if (!tracks.length) return notify("В плейлисте нет доступных браузеру треков");
+        suspended?.frame.remove();
+        suspended=null;
+        background={tracks,index:0,link};
+        if (!playing?.id) playBackground();
+        else notify("Плейлист начнётся после заказов");
+      }),button("Открепить",()=>{
         if (confirm("Открепить «"+album.Name+"» в обеих версиях?")) save(set=>set("albums",link,null));
       }));
     }
@@ -181,13 +658,26 @@ function render() {
   }
   if (tab===3) for (const [key,label] of records("bans"))
     row(label,key.startsWith("user:")?"Зритель":"Трек",button("Разблокировать",()=>save(set=>set("bans",key,null))));
-  const hints = ["Откройте трек по ссылке и нажмите «Закрепить» или подключите папку Desktop.",
-    "Здесь появятся завершённые заказы из Desktop.","Статистика появится после переноса истории.","Заблокированных треков и зрителей пока нет."];
+  const hints = ["Откройте трек по ссылке и нажмите «Закрепить» или перенесите плейлисты из лаунчера.",
+    "Здесь появятся выполненные и отменённые заказы.","Статистика появится после переноса истории.","Заблокированных треков и зрителей пока нет."];
   if (content.children.length===1) content.append(element("p",hints[tab],"empty"));
 }
+const slider=$("level");
+slider.oninput=()=>{$("percent").textContent=slider.value+"%";control("volume",Number(slider.value));};
+slider.onchange=()=>save(set=>set("settings","Volume",Number(slider.value)));
+document.querySelector(".hero").addEventListener("wheel",event=>{
+  if (!setting("WheelVolume") || event.ctrlKey) return;
+  event.preventDefault();
+  slider.value=Number(slider.value)-Math.sign(event.deltaY)*5;
+  slider.oninput();
+  slider.onchange();
+},{passive:false});
 function refresh(local) {
   profile = local;
-  $("connect").textContent = local.dir?"Синхронизация":"Подключить папку";
+  slider.value=setting("Volume");
+  slider.oninput();
+  overlay();
+  $("connect").textContent = "Синхронизировать с лаунчером";
   $("state").textContent = local.dir ? (local.pending?"Запись в папку…":"Сохранено · "+new Date(local.updated).toLocaleTimeString("ru")) : "Локально в браузере";
   $("info").textContent = local.dir ? local.dir.name+" · "+new Date(local.updated).toLocaleString("ru") :
     "Без папки изменения сохраняются в браузере.";
@@ -213,5 +703,16 @@ if (!window.showDirectoryPicker) {
 }
 try {
   update = await openLibrary(refresh);
+  autoplay=localStorage.getItem("musikomi.autoplay")!=="false";
+  state();
+  if (bot.tokens) bot.validate().catch(report);
+  bridge("info",{},1500).then(info=>{
+    extension=info;
+    if (tab===6) render();
+    pollDonations();
+    setInterval(pollDonations,12000);
+  }).catch(()=>{});
+  
+  setInterval(()=>{if(!obs.ready) obs.publish();},5000);
   if (profile.dir) await update();
 } catch(error) { report(error); }

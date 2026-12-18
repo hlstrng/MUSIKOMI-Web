@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "name": "MUSIKOMI Web · Плеер и DonationAlerts",
   "description": "Управление встроенным плеером, проверка музыкальных ссылок и получение заказов DonationAlerts для MUSIKOMI Web.",
   "permissions": [

@@ -77,7 +77,7 @@ export async function enrich(order,extension) {
   }
 }
 
-// Pending orders are local. Only closed records enter the folder exchange.
+// Donations go before waiting orders without interrupting the current track.
 export function insert(list,order) {
   if (list.some(item=>item.id===order.id)) return false;
   const index=order.donation?list.findIndex(item=>!item.donation && item.status==="queued"):-1;

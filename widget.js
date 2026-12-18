@@ -1,3 +1,4 @@
+import {relay} from "./relay.js";
 const card=document.querySelector("main"), image=document.querySelector("img");
 const label=document.querySelector("#title"), sub=document.querySelector("#caption");
 let last="",start,model,timeout;
@@ -32,8 +33,12 @@ function receive(data) {
   timeout=setTimeout(()=>{model=null;card.hidden=true;},16000);
   display();
 }
-const channel=new BroadcastChannel("musikomi-overlay");
-channel.onmessage=e=>receive(e.data);
-channel.postMessage("ready");
-window.addEventListener("musikomiTrack",e=>receive(e.detail));
+if (location.hash) {
+  relay(location.hash.slice(1),{receive});
+} else {
+  const channel=new BroadcastChannel("musikomi-overlay");
+  channel.onmessage=e=>receive(e.data);
+  channel.postMessage("ready");
+  window.addEventListener("musikomiTrack",e=>receive(e.detail));
+}
 setInterval(()=>{if(model) display();},500);

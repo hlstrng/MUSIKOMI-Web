@@ -18,6 +18,8 @@ export class Overlay {
   publish() {
     if (!this.data) return;
     channel.postMessage(this.data);
+    if(this.data.track || this.hadTrack) this.remote?.send(this.data);
+    this.hadTrack=!!this.data.track;
     if (this.ready && this.ws?.readyState===1) {
       this.ws.send(JSON.stringify({op:6,d:{requestType:"CallVendorRequest",requestId:crypto.randomUUID(),
         requestData:{vendorName:"obs-browser",requestType:"emit_event",

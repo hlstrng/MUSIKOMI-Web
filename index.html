@@ -4,39 +4,46 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://id.twitch.tv https://api.twitch.tv wss://eventsub.wss.twitch.tv ws://127.0.0.1:4455 https://www.googleapis.com https://api.music.yandex.ru https://cloud-api.yandex.net; media-src https://*.yandex.ru https://*.yandex.net https://*.yandex.com https://*.yandexcloud.net; img-src 'self' https://i.ytimg.com https://avatars.yandex.net https://avatars.mds.yandex.net; style-src 'self' 'unsafe-inline'; frame-src https://www.youtube.com https://music.yandex.ru https://vkvideo.ru https://vk.com; object-src 'none'; base-uri 'none'; form-action 'none'">
-<title>MUSIKOMI Web · Плеер</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://id.twitch.tv https://api.twitch.tv wss://eventsub.wss.twitch.tv wss://broker.emqx.io:8084 ws://127.0.0.1:4455 https://www.googleapis.com https://api.music.yandex.ru https://cloud-api.yandex.net; media-src https://*.yandex.ru https://*.yandex.net https://*.yandex.com https://*.yandexcloud.net; img-src 'self' https://i.ytimg.com https://avatars.yandex.net https://avatars.mds.yandex.net; style-src 'self' 'unsafe-inline'; frame-src https://www.youtube.com https://music.yandex.ru https://vkvideo.ru https://vk.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="assets/app-icon.svg"><title>MUSIKOMI Web · Плеер</title>
 <link rel="stylesheet" href="style.css">
 <script type="module" src="app.js"></script>
 </head>
 <body>
-<header><img src="logo.svg" alt="MUSIKOMI" width="172"><small>WEB</small><span id="state" role="status">Загрузка…</span><button id="connect">Синхронизировать с лаунчером</button></header>
+<header><div class="desktop"><a href="https://github.com/hlstrng/MUSIKOMI/releases/latest" target="_blank" rel="noopener noreferrer" title="Открыть загрузки для Windows на GitHub">Установить лаунчер</a><span>Больше функций в Desktop версии</span></div>
+<div class="brand"><img src="logo.svg" alt="MUSIKOMI" width="172"><small>WEB</small></div>
+<button id="obsLink">Виджет OBS</button></header>
 <main>
 <section class="toolbar"><div><strong id="account">Twitch</strong><span id="botState">Бот остановлен</span></div>
 <button id="auth">Войти в Twitch</button><button id="run" class="gold" disabled>Запустить</button></section>
 <div id="notice" role="alert" hidden></div>
 <section class="hero">
-<div class="intro"><small id="source">ПЛЕЕР</small><h1 id="song">Что послушаем?</h1>
-<p id="artist">Яндекс Музыка · YouTube · VK Видео</p>
-<form id="add"><input required type="url" aria-label="Ссылка на трек" placeholder="Ссылка на трек или видео" id="link"><button class="gold">Открыть</button></form>
-<div class="transport"><button id="queueLink">В очередь</button><button id="next">Следующий ▸</button><button id="silence" aria-label="Остановить плеер">■</button><button id="compact" title="Компактный плеер">⤢</button></div>
-<label class="volume">Громкость<input id="level" type="range" min="0" max="100" value="100"><output id="percent">100%</output></label>
-<div id="pinbar" hidden><input id="title" placeholder="Название трека" maxlength="160" aria-label="Название трека"><button id="pin">Закрепить</button></div></div>
-<div id="player"><div class="vinyl"><i>♪</i></div></div>
+<div class="intro">
+<div class="caption"><span>Сейчас играет</span><small id="source">ПЛЕЕР</small><span id="requester"></span>
+<button id="complete" title="Выполнить заказ" hidden></button><button id="cancel" title="Отменить заказ" hidden></button>
+<button id="compact" title="Компактный плеер"></button></div>
+<div class="deck">
+<div class="cover"><img id="art" alt="" hidden></div>
+<div class="track"><h1 id="song">Что послушаем?</h1><p id="artist">Яндекс Музыка · YouTube · VK Видео</p></div>
+<div class="transport"><button id="toggle" title="Воспроизвести" disabled></button><button id="next" title="Следующий трек"></button><button id="silence" title="Остановить плеер"></button></div>
+<output id="time">00:00 / 00:00</output>
+<input id="seek" type="range" min="0" max="1" value="0" step="0.1" disabled aria-label="Позиция воспроизведения"></div>
+<form id="add"><input required type="url" aria-label="Ссылка на трек" placeholder="Ссылка на трек или видео" id="link"><button class="gold">Открыть</button><button type="button" id="queueLink">В очередь</button></form>
+<div id="pinbar" hidden><input id="title" placeholder="Название трека" maxlength="160" aria-label="Название трека"><button id="pin">Закрепить</button></div>
+<label class="volume"><span id="speaker"></span><input aria-label="Громкость" id="level" type="range" min="0" max="100" value="100"><output id="percent">100%</output></label></div>
+<div id="player"></div>
 </section>
 <nav aria-label="Разделы"></nav>
 <section id="content"></section>
-<footer>Данные хранятся в этом браузере и выбранной папке. <button id="help">Как перенести данные?</button></footer>
+<footer>Настройки, очередь и история сохраняются в этом браузере.</footer>
 </main>
-<dialog id="sync">
-<button class="close" aria-label="Закрыть">×</button>
-<h2>Синхронизация</h2>
-<p>MUSIKOMI Web работает самостоятельно. Если вы также пользуетесь приложением для Windows, можно переносить историю, плейлисты, блокировки и настройки через общую папку.</p>
-<p>1. В приложении откройте «Настройки» → «Синхронизация с Web» → «Выбрать папку и включить обмен». Укажите удобное место и закройте приложение.</p>
-<p>2. Здесь нажмите «Выбрать папку». Найдите в указанном месте и выберите именно созданную приложением папку <b>MUSIKOMI Sync</b>.</p>
-<p>3. После изменений дождитесь отметки «Сохранено». Лаунчер прочитает их при следующем запуске. Аккаунты и активная очередь хранятся отдельно. Перед сменой версии завершите заказы и остановите бота.</p>
-<p id="info"></p>
-<div class="actions"><button id="pick" class="gold">Выбрать папку</button><button id="now">Синхронизировать</button><button id="off">Отключить</button></div>
+<dialog id="widgetDialog">
+<button class="close" aria-label="Закрыть">×</button><h2>Виджет OBS</h2>
+<p>В OBS нажмите «Источники» → «+» → «Браузер». Вставьте персональную ссылку, задайте ширину <b>2100</b> и высоту <b>300</b>. Оставьте вкладку MUSIKOMI открытой.</p>
+<p>При копировании включится передача через публичный сервер EMQX. Браузер шифрует данные трека, имя заказчика и оформление. Ссылка содержит ключ. Не показывайте её на стриме.</p>
+<div class="actions"><button id="copyWidget" class="gold">Скопировать ссылку</button><button id="demoWidget">Проверить в OBS</button></div>
+<p id="relayStatus" role="status"></p><button id="revokeWidget">Отключить и сбросить ссылку</button>
+<p>Без заказа источник прозрачен. Для локального подключения без внешнего сервера откройте «Аккаунты и OBS».</p>
 </dialog>
 <dialog id="signin"><h2>Вход в Twitch</h2><p>Откройте Twitch и введите одноразовый код в своей учётной записи.</p><strong id="code"></strong><p><a id="activate" target="_blank" rel="noopener noreferrer">Открыть Twitch ↗</a></p><button id="dismiss">Закрыть</button></dialog>
 </body></html>

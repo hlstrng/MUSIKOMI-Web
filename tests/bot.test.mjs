@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {command,Twitch} from "../twitch.js";
 import {identify,insert,checkOrder} from "../orders.js";
-import {empty,merge} from "../sync.js";
+import {empty,localProfile} from "../library.js";
 globalThis.sessionStorage={getItem:()=>null};
 const chat="channel.chat.message", points="channel.channel_points_custom_reward_redemption.add";
 const msg={message_id:"message",message:{text:"!м.трек"},chatter_user_id:"viewer"};
@@ -58,9 +58,22 @@ test("Пять команд, бан, лимиты и приоритет",()=>{
   insert(list,{id:"b",donation:true});
   assert.equal(list[0].id,"b");
 });
-test("Удалённая история не восстанавливается",()=>{
-  const a=empty(),b=empty();
-  a.history.x={time:1,value:{id:"x"}};
-  b.history.x={time:2,value:null};
-  assert.equal(merge(b,a).history.x.value,null);
+test("Удаление связи с папкой сохраняет локальную очередь и историю",()=>{
+  const data=empty(), orders=[{id:"pending"}];
+  data.history.x={time:1,value:{id:"x"}};
+  assert.deepEqual(localProfile({dir:{},id:"desktop",pending:true,data,orders}),{data,orders});
+});
+import {cipher,newSecret,packet} from "../relay.js";
+test("Виджет расшифровывает данные только по персональной ссылке",async()=>{
+  const key=newSecret();
+  const writer=await cipher(key),reader=await cipher(key),other=await cipher(newSecret());
+  assert.equal(writer.topic,reader.topic);
+  assert.ok(!writer.topic.includes(key));
+  const model={track:{title:"Тест виджета",user:"Зритель"},style:{WidgetBorder:"#FFB72F"}};
+  const bytes=await writer.seal(model);
+  assert.deepEqual((await reader.open(bytes)).data,model);
+  await assert.rejects(other.open(bytes));
+  bytes[18]^=1;
+  await assert.rejects(reader.open(bytes));
+  assert.deepEqual([...packet(48,new Uint8Array(128)).slice(0,3)],[48,128,1]);
 });

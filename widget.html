@@ -1,8 +1,33 @@
-<!doctype html><html lang="ru"><head><meta charset="UTF-8"><title>MUSIKOMI · OBS</title>
-<meta name="referrer" content="no-referrer"><link rel="stylesheet" href="fonts.css"><style>
-*{box-sizing:border-box}body{margin:0;background:transparent;color:white;font:600 min(20vh,6vw) Jura,sans-serif}
-main{width:98vw;height:92vh;padding:4vh;display:flex;align-items:center;gap:4vw;margin:4vh 1vw;border:1vh solid;border-radius:20vh;box-shadow:0 0 3vh var(--glow)}
-img{height:80vh;border-radius:16vh;aspect-ratio:1;object-fit:cover}
-[hidden]{display:none}section{min-width:0}div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#caption{font-family:Manrope,sans-serif;font-size:.72em}
-</style><script type="module" src="widget.js?v=4"></script></head>
-<body><main hidden><img hidden alt=""><section><div id="title"></div><div id="caption"></div></section></main></body></html>
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta name="referrer" content="no-referrer">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MUSIKOMI · OBS</title>
+  <link rel="stylesheet" href="widget.css?v=5">
+  <script type="module" src="widget.js?v=5"></script>
+</head>
+<body>
+  <main class="widget">
+    <div class="widget-shell" aria-hidden="true">
+      <div class="widget-fill"></div>
+    </div>
+    <div class="widget-content">
+      <img class="cover cover-left" alt="" hidden>
+      <img class="cover cover-right" alt="" hidden>
+      <div id="track" class="panel" hidden>
+        <p id="title"></p>
+        <p id="artists"></p>
+      </div>
+      <div id="requester" class="panel" hidden>
+        <p id="login"></p>
+      </div>
+      <div id="brand" class="panel">
+        <div class="wordmark"><span>MU</span>SIKOMI</div>
+      </div>
+    </div>
+    <div class="widget-glint" aria-hidden="true"></div>
+  </main>
+</body>
+</html>

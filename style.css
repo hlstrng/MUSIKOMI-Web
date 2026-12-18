@@ -181,3 +181,28 @@ footer span:last-child{text-align:right}
 }
 
 #info .actions{margin:16px 0}.widgetSettings iframe{color-scheme:light}
+
+/* Interactive titles and field controls */
+button.textButton:hover,#song:enabled:hover,#requester:enabled:hover{color:var(--gold);background:transparent;text-shadow:0 0 12px #ffb72f44}
+input:focus-visible,select:focus-visible{outline:none;border-color:var(--gold);box-shadow:inset 0 0 0 1px var(--gold)}
+input[type=range]:focus-visible{box-shadow:none;outline:1px solid var(--gold)}
+.stepper{display:grid;grid-template-columns:1fr 27px;grid-template-rows:1fr 1fr;width:112px;border-radius:10px;background:#191a20;border:1px solid #383946;overflow:hidden}
+.stepper:focus-within{border-color:var(--gold)}
+.row .stepper input[type=number]{grid-area:1/1/3/2;max-width:none;width:100%;border:0;box-shadow:none;padding:9px 5px 9px 12px;appearance:textfield}
+.stepper input::-webkit-inner-spin-button,.stepper input::-webkit-outer-spin-button{appearance:none;margin:0}
+.stepper button{border:0;background:none;color:var(--muted);padding:0;border-radius:0}
+.stepper button:hover{color:var(--gold);background:#ffffff08}
+.stepper button:before{content:"";width:6px;height:6px;border:solid currentColor;border-width:2px 2px 0 0;transform:translateY(2px) rotate(-45deg)}
+.stepper button:last-child:before{transform:translateY(-2px) rotate(135deg)}
+.row input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+.row input[type=color]::-webkit-color-swatch{border:none;border-radius:6px}
+.row input[type=color]::-moz-color-swatch{border:none;border-radius:6px}
+.cueControls,.accountCard{display:flex;gap:10px}
+.cueControls{justify-content:space-between;margin-top:12px;flex-wrap:wrap}
+.accountCard{flex-direction:column}
+.accountCard p{margin:0}
+.accountCard .actions{margin-top:auto;padding-top:10px}
+#add label{display:flex;align-items:center;gap:9px;margin-right:8px;font-size:14px}
+#source{position:relative;top:2px;font:600 14px Jura,sans-serif;letter-spacing:normal}
+.options:has(#currentLink[hidden]){display:none}
+@media(max-width:680px){#add label{grid-column:1/-1}}

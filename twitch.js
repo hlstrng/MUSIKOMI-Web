@@ -149,7 +149,7 @@ export class Twitch {
       return;
     }
     const payload={title,cost,is_enabled:true,is_user_input_required:true,should_redemptions_skip_request_queue:false,
-      prompt:"Отправьте ссылку на один трек Яндекс Музыки, YouTube или VK Видео."};
+      prompt:"Отправьте ссылку на один трек Яндекс Музыки, YouTube или VK Видео. Отмена последнего ожидающего заказа: !м.отмена."};
     await this.guard();
     const result=await this.api(rewards,old?{...params,id:old.id}:params,old?"PATCH":"POST",payload);
     if (!this.running) return;
@@ -194,11 +194,16 @@ export class Twitch {
     if (session!==this.session || !this.running || !session) return;
     if (type===chat) {
       if (this.messages.has(event.message_id) || event.chatter_user_id===this.id && event.message.text.startsWith("-MUSIKOMI-")) return;
-      const reply=this.ui.answer(event.message.text,event.chatter_user_id);
+      const cancel=event.message.text.trim().toLowerCase()==="!м.отмена";
+      const reply=cancel||this.ui.answer(event.message.text,event.chatter_user_id);
       if (!reply) return;
       this.messages.add(event.message_id);
       if (this.messages.size>2048) this.messages.delete(this.messages.values().next().value);
-      await this.send(reply,event.message_id);
+      if(cancel) {
+        await this.guard();
+        const result=await this.ui.cancelLast(event.chatter_user_id);
+        await this.send(result,event.message_id);
+      } else await this.send(reply,event.message_id);
     } else if (type===points && event.reward.id===this.reward) {
       if (!event.id || this.receipts.has(event.id)) return;
       this.receipts.add(event.id);

@@ -184,3 +184,14 @@ test("Twitch проверяется до PATCH, включая внешнее р
     assert.deepEqual(calls,before==="RACE"?["GET","PATCH","GET"]:before==="UNFULFILLED"?["GET","PATCH"]:["GET"]);
   }
 });
+
+test("Повторная доставка !м.отмена не отменяет второй заказ",async()=>{
+  const owners=[],answers=[];
+  const bot=new Twitch({cancelLast:async id=>{owners.push(id);return "Заказ отменён";}});
+  Object.assign(bot,{running:true,id:"42",session:"active",owner:async()=>"active",send:async text=>answers.push(text)});
+  for(const id of ["first","first","second"]) {
+    await bot.receive(chat,{message_id:id,chatter_user_id:"viewer",message:{text:" !М.Отмена "}},"active");
+  }
+  assert.deepEqual(owners,["viewer","viewer"]);
+  assert.equal(answers.length,2);
+});

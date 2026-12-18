@@ -77,3 +77,65 @@ test("Виджет расшифровывает данные только по �
   await assert.rejects(reader.open(bytes));
   assert.deepEqual([...packet(48,new Uint8Array(128)).slice(0,3)],[48,128,1]);
 });
+
+import {sourceURL,sendFrame,readFrame,vkURL} from "../players.js";
+import {service} from "../services.js";
+import {media,seconds,playlist,enrich} from "../orders.js";
+test("Яндекс Музыка — загрузка, пауза, продолжение и окончание",()=>{
+  const track=media("https://music.yandex.ru/album/419460/track/71263");
+  const origin="https://hlstrng.github.io";
+  const url=sourceURL(track,{},origin);
+  assert.equal(url.searchParams.get("parentOrigin"),origin);
+  assert.equal(url.hash,"#track/71263/419460");
+  const sent=[];
+  const frame={src:url.href,dataset:{},contentWindow:{postMessage:(data,target)=>sent.push([data.type,target])}};
+  sendFrame(frame,"play",70);
+  assert.equal(sent.length,0);
+  assert.equal(readFrame(frame,"https://wrong.invalid",{source:"YANDEX_MUSIC",type:"READY"}),undefined);
+  frame.dataset.ready=url.origin;
+  const state=status=>readFrame(frame,url.origin,{source:"YANDEX_MUSIC",type:"STATE",payload:{status}});
+  assert.equal(state("ENDED"),undefined);
+  sendFrame(frame,"play",70);
+  assert.equal(state("PLAYING").paused,false);
+  sendFrame(frame,"pause",70);
+  sendFrame(frame,"play",70);
+  assert.equal(state("ENDED").ended,true);
+  assert.deepEqual(sent.map(x=>x[0]),["PLAY_SOURCE","PAUSE","RESUME"]);
+  assert.ok(sent.every(x=>x[1]===url.origin));
+});
+test("VK — проверка источника и кода ролика, управление и событие конца",()=>{
+  const url=vkURL("https://vk.com/video_ext.php?oid=-50&id=12&hash=abc&__ref=x","vk:-50_12",true);
+  assert.ok(!url.searchParams.has("__ref"));
+  assert.equal(url.searchParams.get("js_api"),"1");
+  assert.throws(()=>vkURL(url,"vk:-50_13",false));
+  assert.throws(()=>vkURL("https://example.org/video_ext.php?oid=-50&id=12","vk:-50_12",true));
+  const sent=[],frame={src:url.href,dataset:{ready:url.origin},contentWindow:{postMessage:m=>sent.push(m)}};
+  sendFrame(frame,"seek",42,15);
+  assert.deepEqual(sent,[{method:"set_volume",volume:0.42},{method:"seek",time:15}]);
+  assert.ok(readFrame(frame,url.origin,{event:"ended"}).ended);
+});
+test("Каталог недоступен — сохраняется плейлист в виджете",async t=>{
+  t.mock.method(globalThis,"fetch",async()=>Response.json({fallback:"embed"}));
+  const album=await playlist("https://music.yandex.ru/users/test/playlists/1036");
+  assert.equal(album.widget,"playlist/test/1036");
+  assert.equal(seconds("PT1H2M3S"),3723);
+});
+test("Запрос DonationAlerts передаёт токен только в теле POST",async t=>{
+  const sample="test-placeholder";
+  t.mock.method(globalThis,"fetch",async (url,options)=>{
+    assert.equal(url.pathname,"/api/donations");
+    assert.ok(!url.href.includes(sample));
+    assert.equal(options.body.get("token"),sample);
+    assert.equal(options.method,"POST");
+    assert.equal(options.redirect,"error");
+    return Response.json({rows:[]});
+  });
+  assert.deepEqual(await service("donations",1,sample),{rows:[]});
+  await assert.rejects(service("https://example.org/",1,sample));
+});
+test("VK — получение длительности через сервер",async t=>{
+  t.mock.method(globalThis,"fetch",async()=>Response.json({duration:1186,title:"Лекция"}));
+  const order=identify("https://vkvideo.ru/video-29960786_456239043");
+  await enrich(order,true);
+  assert.equal(order.duration,1186);
+});

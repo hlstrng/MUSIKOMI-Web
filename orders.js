@@ -1,3 +1,5 @@
+import {service} from "./services.js";
+import {probeVK,probeYoutube} from "./players.js";
 export function media(link) {
   const u=new URL(link);
   if (!["http:","https:"].includes(u.protocol) || u.username || u.password || u.port) throw Error("Нужна публичная ссылка");
@@ -36,47 +38,72 @@ export function checkOrder(order,setting,banned) {
   return order.duration>Number(setting(source+"_max_minutes"))*60?"Видео слишком длинное":"";
 }
 
-export function bridge(action,params={},timeout=18000) {
-  return new Promise((resolve,reject)=>{
-    const id=crypto.randomUUID();
-    const timer=setTimeout(()=>done({error:"Расширение MUSIKOMI Web не отвечает"}),timeout);
-    function done(response) {
-      clearTimeout(timer);
-      removeEventListener("message",receive);
-      if (response.error) reject(Error(response.error));
-      else resolve(response.value);
-    }
-    function receive({source,origin,data}) {
-      if (origin===location.origin && source===window && data?.kind==="musikomi-response" && data.id===id) done(data.response);
-    }
-    addEventListener("message",receive);
-    postMessage({kind:"musikomi-request",request:{action,...params},id},location.origin);
-  });
+export function seconds(value) {
+  const d=String(value).match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/);
+  return d?Number(d[1]||0)*3600+Number(d[2]||0)*60+Number(d[3]||0):0;
 }
-
-export async function enrich(order,extension) {
-  const id=order.yandex_track_id;
-  if (extension) Object.assign(order,await bridge("track",{id}));
-  else if (/^\d+$/.test(id)) {
-    const response=await fetch("https://api.music.yandex.ru/tracks",{method:"POST",
-      body:new URLSearchParams({trackIds:id}),signal:AbortSignal.timeout(6000)});
-    const result=await response.json();
-    const item=(result.result?.tracks||result.result||result)[0];
-    if (String(item?.id)!==id) throw Error("Нет данных трека");
-    order.title=item.title;
-    order.artists=item.artists.map(a=>a.name).join(", ");
-  } else if (id.startsWith("youtube:") && sessionStorage.youtubeKey) {
-    const q=new URLSearchParams({part:"snippet,statistics,contentDetails,status",id:id.slice(8),key:sessionStorage.youtubeKey});
-    const result=await (await fetch("https://www.googleapis.com/youtube/v3/videos?"+q,{signal:AbortSignal.timeout(8000)})).json();
-    const item=result.items?.[0];
-    const duration=item?.contentDetails.duration.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/);
-    if (!duration || !item.status.embeddable || item.snippet.liveBroadcastContent!=="none") throw Error("Видео недоступно");
-    order.duration=Number(duration[1]||0)*3600+Number(duration[2]||0)*60+Number(duration[3]||0);
-    order.views=Number(item.statistics.viewCount);
-    order.title=item.snippet.title;
+async function request(url) {
+  const r=await fetch(url,{credentials:"omit",signal:AbortSignal.timeout(10500)});
+  if(!r.ok) throw Error("Нет данных видео");
+  return r.json();
+}
+let retryViewsAt=0;
+async function viewsFor(id) {
+  if(Date.now()<retryViewsAt) return;
+  const r=await fetch("https://returnyoutubedislikeapi.com/votes?videoId="+id,{credentials:"omit",signal:AbortSignal.timeout(6000)});
+  if(r.status===429) retryViewsAt=Date.now()+60000;
+  if(!r.ok) return;
+  const j=await r.json();
+  if(j.id===id&&!j.deleted&&Number.isSafeInteger(j.viewCount)&&j.viewCount>=0) return j.viewCount;
+}
+async function youtube(order,verify) {
+  const id=order.yandex_track_id.slice(8);
+  if(sessionStorage.youtubeKey && verify) {
+    const q=new URLSearchParams({part:"snippet,statistics,contentDetails,status",id,key:sessionStorage.youtubeKey});
+    const result=await request("https://www.googleapis.com/youtube/v3/videos?"+q).catch(()=>null);
+    if(result) {
+      const item=result.items?.[0];
+      if(!item?.status?.embeddable || item.snippet.liveBroadcastContent!=="none" || item.contentDetails.contentRating?.ytRating)
+        throw Error("Видео недоступно");
+      return {duration:seconds(item.contentDetails.duration),views:Number(item.statistics.viewCount),title:item.snippet.title,artists:item.snippet.channelTitle};
+    }
   }
+  const info=await request("https://www.youtube.com/oembed?"+new URLSearchParams({url:order.url,format:"json"})).catch(()=>null);
+  if(info) {order.title=info.title;order.artists=info.author_name;}
+  if(!verify && info) return {};
+  const data=await service("track",order.yandex_track_id).catch(()=>null);
+  if(data?.duration) return data;
+  if(!info) throw Error("Встраивание YouTube недоступно");
+  const [duration,views]=await Promise.all([probeYoutube(id).catch(()=>0),viewsFor(id).catch(()=>undefined)]);
+  if(duration>0 && Number.isFinite(views)) return {duration,views};
+  const q=new URLSearchParams({url:order.url});
+  for(const [key,selector] of Object.entries({"views":"meta[content$=\"/WatchAction\"] + meta[itemprop=\"userInteractionCount\"]","duration":"meta[itemprop=\"duration\"]","safe":"meta[itemprop=\"isFamilyFriendly\"]"})) {
+    q.set("data."+key+".selector",selector);
+    q.set("data."+key+".attr","content");
+  }
+  const stats=(await request("https://api.microlink.io/?"+q).catch(()=>({data:{}}))).data;
+  if(!stats || String(stats.safe)==="false") throw Error("Нет данных видео");
+  return {duration:duration||seconds(stats.duration),views:views??(/^\d+$/.test(stats.views)?Number(stats.views):undefined)};
 }
-
+const cache=new Map();
+export async function enrich(order,verify=false) {
+  const id=order.yandex_track_id;
+  const prior=cache.get(id);
+  if(prior?.until>Date.now()&&(!verify||prior.checked)) {
+    Object.assign(order,prior.data);
+    return;
+  }
+  if(id.startsWith("youtube:")) Object.assign(order,await youtube(order,verify));
+  else {
+    const extra=await service("track",id).catch(()=>null);
+    if(extra) Object.assign(order,extra);
+    if(id.startsWith("vk:") && verify && !(order.duration>0)) order.duration=await probeVK(order);
+    if(!extra && !order.duration) return;
+  }
+  const {title,artists,duration,views,album,cover_url,embed}=order;
+  if(cache.size>=200) cache.delete(cache.keys().next().value);
+  cache.set(id,{until:Date.now()+300000,checked:verify,data:{title,artists,duration,views,album,cover_url,embed}});
+}
 // Donations go before waiting orders without interrupting the current track.
 export function insert(list,order) {
   if (list.some(item=>item.id===order.id)) return false;
@@ -86,7 +113,7 @@ export function insert(list,order) {
   return true;
 }
 
-export async function playlist(value,extension) {
+export async function playlist(value) {
   const u=new URL(value);
   if (isDisk(value)) return diskAlbum(u);
   const match=u.pathname.replace(/\/$/,"").match(/^\/(?:users\/([\w.-]+)\/)?playlists\/((?:[a-zA-Z]{2}\.)?[\da-fA-F-]{36}|\d+)$/);
@@ -94,8 +121,12 @@ export async function playlist(value,extension) {
     throw Error("Нужна ссылка на открытый плейлист Яндекс Музыки");
   const [,owner,id]=match;
   const path=/^\d+$/.test(id)&&owner?"users/"+owner+"/playlists/"+id:"playlist/"+id;
-  const raw=extension?await bridge("playlist",{path}):await (await fetch("https://api.music.yandex.ru/"+path+
-    "?resumeStream=false&richTracks=true",{signal:AbortSignal.timeout(14000)})).json();
+  const raw=await service("playlist",path).catch(()=>null);
+  if(!raw?.tracks?.length) {
+    if(/^\d+$/.test(id)&&!owner) throw Error("В ссылке нет владельца плейлиста");
+    return {Link:"https://music.yandex.ru"+match[0],Name:"Яндекс Музыка · "+(owner||id.slice(0,10)),Tracks:[],
+      widget:owner&&/^\d+$/.test(id)?"playlist/"+owner+"/"+id:"playlists/"+id};
+  }
   const data=raw.result||raw,Tracks=[];
   for(const entry of data.tracks||[]) {
     const track=entry.track||entry;

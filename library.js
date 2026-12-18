@@ -2,7 +2,34 @@ export function empty() {
   return {settings:{},albums:{},bans:{},history:{}};
 }
 export function localProfile(saved) {
-  return {data:saved?.data??empty(),orders:saved?.orders??[]};
+  const data=saved?.data??empty(), orders=saved?.orders??[];
+  for(const item of orders.filter(o=>o.status==="played")) archive(orders,data,item.id);
+  return {data,orders};
+}
+export function archive(list,data,id) {
+  const index=list.findIndex(o=>o.id===id);
+  if(index<0) return;
+  const [order]=list.splice(index,1);
+  data.history[id]??={time:Date.now(),value:{...order,status:order.resolution||"pending",date:new Date().toISOString()}};
+}
+export function unresolved(o) {
+  return o && !o.resolution && !["completed","cancelled"].includes(o.status);
+}
+export function settle(list,data,id,status) {
+  const order=list.find(o=>o.id===id);
+  if(order) order.resolution=status;
+  else if(data.history[id]?.value) {
+    data.history[id].value.status=status;
+    data.history[id].time=Date.now();
+  }
+}
+export function reorder(list,id,target) {
+  const waiting=list.filter(o=>o.status==="queued");
+  const from=waiting.findIndex(o=>o.id===id), to=waiting.findIndex(o=>o.id===target);
+  if(from<0 || to<0 || from===to) return;
+  waiting.splice(to,0,...waiting.splice(from,1));
+  let i=0;
+  list.forEach((o,j)=>{if(o.status==="queued")list[j]=waiting[i++];});
 }
 export async function openLibrary(onChange) {
   const db=await new Promise((resolve,reject)=>{

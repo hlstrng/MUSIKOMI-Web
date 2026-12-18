@@ -21,7 +21,7 @@ function display() {
   card.style.background=s.ShowBackground?s.WidgetBackground:"transparent";
   card.style.borderColor=s.ShowBorder?s.WidgetBorder:"transparent";
   card.style.setProperty("--glow",s.ShowBorder?s.WidgetBorder:"transparent");
-  image.hidden=logo||!s.ShowCovers||!track.cover||!/^https:\/\/(?:i\.ytimg\.com|avatars\.(?:mds\.)?yandex\.(?:net|ru))\//.test(track.cover);
+  image.hidden=logo||!s.ShowCovers||!track.cover||!(location.search==="?preview"&&track.cover==="assets/app-icon.svg")&&!/^https:\/\/(?:i\.ytimg\.com|avatars\.(?:mds\.)?yandex\.(?:net|ru))\//.test(track.cover);
   if (!image.hidden && image.src!==track.cover) image.src=track.cover;
 }
 function receive(data) {
@@ -33,12 +33,16 @@ function receive(data) {
   timeout=setTimeout(()=>{model=null;card.hidden=true;},16000);
   display();
 }
-if (location.hash) {
+if(location.search==="?preview" && parent!==window) {
+  document.body.style.background="#16171d";
+  window.addEventListener("message",e=>{
+    if(e.origin!==location.origin || e.source!==parent) return;
+    receive(e.data);
+    clearTimeout(timeout);
+  });
+} else if (location.hash) {
   relay(location.hash.slice(1),{receive});
-} else {
-  const channel=new BroadcastChannel("musikomi-overlay");
-  channel.onmessage=e=>receive(e.data);
-  channel.postMessage("ready");
-  window.addEventListener("musikomiTrack",e=>receive(e.detail));
+} else if(parent===window) {
+  card.hidden=true;
 }
 setInterval(()=>{if(model) display();},500);

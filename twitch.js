@@ -142,6 +142,12 @@ export class Twitch {
     const data=(await this.api(rewards,{...params,only_manageable_rewards:true})).data;
     const key="musikomi.reward."+this.id;
     const old=data.find(r=>r.id===localStorage.getItem(key)) || data.find(r=>r.title===title);
+    if(this.ui.setting("RewardEnabled")===false) {
+      await this.guard();
+      if(old && old.id===localStorage.getItem(key)) await this.api(rewards,{...params,id:old.id},"PATCH",{is_enabled:false});
+      this.reward=null;
+      return;
+    }
     const payload={title,cost,is_enabled:true,is_user_input_required:true,should_redemptions_skip_request_queue:false,
       prompt:"Отправьте ссылку на один трек Яндекс Музыки, YouTube или VK Видео."};
     await this.guard();
@@ -157,13 +163,31 @@ export class Twitch {
     if (response.data[0]?.is_sent===false) throw Error(response.data[0].drop_reason?.message||"Twitch отклонил сообщение");
   }
   async finish(order,cancel) {
-    if (order.channel!==this.id) throw Error("Подключите канал, который принял заказ");
-    await this.guard();
+    const guard=async()=>{
+      if (!this.id || order.channel!==this.id) throw Error("Подключите канал, который принял заказ");
+      if(this.running) await this.guard();
+      else if(await this.owner()) throw Error("Заказы обрабатывает другой экземпляр бота");
+    };
+    await guard();
     const query={broadcaster_id:this.id,reward_id:order.reward,id:order.id};
+    const read=async()=>{
+      const result=await this.api(redemptions,query);
+      const status=result.data.find(o=>o.id===order.id)?.status;
+      if(!["UNFULFILLED","FULFILLED","CANCELED"].includes(status)) throw Error("Twitch не подтвердил статус заказа");
+      return status;
+    };
+    const previous=await read();
+    if(previous!=="UNFULFILLED") return {status:previous,changed:false};
+    await guard();
     const status=cancel?"CANCELED":"FULFILLED";
-    try { await this.api(redemptions,query,"PATCH",{status}); }
-    catch (e) {
-      if ((await this.api(redemptions,query)).data[0]?.status!==status) throw e;
+    try {
+      const result=await this.api(redemptions,query,"PATCH",{status});
+      if(result?.data?.find(o=>o.id===order.id)?.status!==status) throw Error("Проверьте результат в Twitch");
+      return {status,changed:true};
+    } catch (e) {
+      const actual=await read();
+      if(actual==="UNFULFILLED") throw e;
+      return {status:actual,changed:false};
     }
   }
   async receive(type,event,session) {

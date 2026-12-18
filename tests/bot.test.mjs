@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {command,Twitch} from "../twitch.js";
 import {identify,insert,checkOrder} from "../orders.js";
-import {empty,localProfile} from "../library.js";
+import {empty,localProfile,archive,settle,unresolved,reorder} from "../library.js";
 globalThis.sessionStorage={getItem:()=>null};
 const chat="channel.chat.message", points="channel.channel_points_custom_reward_redemption.add";
 const msg={message_id:"message",message:{text:"!м.трек"},chatter_user_id:"viewer"};
@@ -138,4 +138,49 @@ test("VK — получение длительности через сервер
   const order=identify("https://vkvideo.ru/video-29960786_456239043");
   await enrich(order,true);
   assert.equal(order.duration,1186);
+});
+
+test("Решение по награде не меняет очередь, пропуск сохраняет непогашенный заказ",()=>{
+  const data=empty();
+  const list=[{id:"a",status:"playing"},{id:"b",status:"queued"}];
+  settle(list,data,"b","cancelled");
+  assert.equal(list[1].status,"queued");
+  assert.equal(unresolved(list[1]),false);
+  archive(list,data,"a");
+  archive(list,data,"b");
+  assert.equal(list.length,0);
+  assert.equal(data.history.a.value.status,"pending");
+  assert.equal(data.history.b.value.status,"cancelled");
+  settle(list,data,"a","completed");
+  assert.equal(data.history.a.value.status,"completed");
+  const old=localProfile({orders:[{id:"old",status:"played"}]});
+  assert.equal(old.orders.length,0);
+  assert.equal(old.data.history.old.value.status,"pending");
+});
+
+test("Донаты идут первыми в порядке прихода, перетаскивание не затрагивает воспроизведение",()=>{
+  const list=[{id:"a",status:"playing"},{id:"b",status:"queued"}];
+  for(const id of ["c","d"]) insert(list,{id,status:"queued",donation:"100 RUB"});
+  assert.deepEqual(list.map(o=>o.id),["a","c","d","b"]);
+  reorder(list,"b","c");
+  assert.deepEqual(list.map(o=>o.id),["a","b","c","d"]);
+});
+
+test("Twitch проверяется до PATCH, включая внешнее решение и конфликт",async()=>{
+  for(const before of ["CANCELED","FULFILLED","UNFULFILLED","UNKNOWN","RACE"]) {
+    const bot=new Twitch({});
+    bot.id="channel";bot.owner=async()=>null;
+    const calls=[];
+    bot.api=async(path,q,method="GET",body)=>{
+      assert.equal(q.reward_id,"r");
+      calls.push(method);
+      if(before==="RACE" && method==="PATCH") throw Error("Conflict");
+      const status=before==="RACE"?(calls.length===1?"UNFULFILLED":"FULFILLED"):body?.status||before;
+      return {data:[{id:q.id,status}]};
+    };
+    const result=bot.finish({channel:"channel",reward:"r",id:"id"},true);
+    if(before==="UNKNOWN") await assert.rejects(result);
+    else assert.equal((await result).status,["FULFILLED","RACE"].includes(before)?"FULFILLED":"CANCELED");
+    assert.deepEqual(calls,before==="RACE"?["GET","PATCH","GET"]:before==="UNFULFILLED"?["GET","PATCH"]:["GET"]);
+  }
 });

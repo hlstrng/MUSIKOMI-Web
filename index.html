@@ -4,10 +4,10 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://musikomi-web-api.fullebony512.chatgpt.site https://www.youtube.com https://api.microlink.io https://returnyoutubedislikeapi.com https://id.twitch.tv https://api.twitch.tv wss://eventsub.wss.twitch.tv wss://broker.emqx.io:8084 ws://127.0.0.1:4455 https://www.googleapis.com https://api.music.yandex.ru https://cloud-api.yandex.net; media-src https://*.yandex.ru https://*.yandex.net https://*.yandex.com https://*.yandexcloud.net; img-src 'self' https://i.ytimg.com https://avatars.yandex.net https://avatars.mds.yandex.net; style-src 'self' 'unsafe-inline'; frame-src https://www.youtube.com https://music.yandex.ru https://vkvideo.ru https://vk.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://musikomi-web-api.fullebony512.chatgpt.site https://www.youtube.com https://api.microlink.io https://returnyoutubedislikeapi.com https://id.twitch.tv https://api.twitch.tv wss://eventsub.wss.twitch.tv wss://broker.emqx.io:8084 https://www.googleapis.com https://api.music.yandex.ru https://cloud-api.yandex.net; media-src https://*.yandex.ru https://*.yandex.net https://*.yandex.com https://*.yandexcloud.net; img-src 'self' https://i.ytimg.com https://avatars.yandex.net https://avatars.mds.yandex.net; style-src 'self' 'unsafe-inline'; frame-src 'self' https://www.youtube.com https://music.yandex.ru https://vkvideo.ru https://vk.com; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="assets/app-icon.svg"><title>MUSIKOMI Web · Плеер</title>
-<link rel="stylesheet" href="style.css">
-<script type="module" src="app.js?v=3"></script>
+<link rel="stylesheet" href="style.css?v=4">
+<script type="module" src="app.js?v=4"></script>
 </head>
 <body>
 <header><div class="desktop"><a href="https://github.com/hlstrng/MUSIKOMI/releases/latest" target="_blank" rel="noopener noreferrer" title="Открыть загрузки для Windows на GitHub">Установить лаунчер</a><span>Больше функций в Desktop версии</span></div>
@@ -18,25 +18,26 @@
 <button id="auth">Войти в Twitch</button><button id="run" class="gold" disabled>Запустить</button></section>
 <div id="notice" role="alert" hidden></div>
 <section class="hero">
+<div class="visual" inert><div class="cover"><img id="art" alt="" hidden></div><div id="player"></div></div>
 <div class="intro">
-<div class="caption"><span>Сейчас играет</span><small id="source">ПЛЕЕР</small><span id="requester"></span>
+<div class="caption"><span>Сейчас играет</span><small id="source">ПЛЕЕР</small><button id="requester"></button>
 <button id="complete" title="Выполнить заказ" hidden></button><button id="cancel" title="Отменить заказ" hidden></button>
 <button id="compact" title="Компактный плеер"></button></div>
 <div class="deck">
-<div class="cover"><img id="art" alt="" hidden></div>
-<div class="track"><h1 id="song">Что послушаем?</h1><p id="artist">Яндекс Музыка · YouTube · VK Видео</p></div>
+
+<div class="track"><h1><button id="song" disabled>Что послушаем?</button></h1><p id="artist">Яндекс Музыка · YouTube · VK Видео</p></div>
 <div class="transport"><button id="toggle" title="Воспроизвести" disabled></button><button id="next" title="Следующий трек"></button><button id="silence" title="Остановить плеер"></button></div>
 <output id="time">00:00 / 00:00</output>
 <input id="seek" type="range" min="0" max="1" value="0" step="0.1" disabled aria-label="Позиция воспроизведения"></div>
-<form id="add"><input required type="url" aria-label="Ссылка на трек" placeholder="Ссылка на трек или видео" id="link"><button class="gold">Открыть</button><button type="button" id="queueLink">В очередь</button></form>
-<div id="pinbar" hidden><input id="title" placeholder="Название трека" maxlength="160" aria-label="Название трека"><button id="rename">Применить</button><button id="pin">Закрепить</button></div>
+
+<div class="options"><a id="currentLink" target="_blank" rel="noopener noreferrer" hidden></a><label>Автозапуск <input id="autoplay" type="checkbox" role="switch" checked></label></div>
 <label class="volume"><span id="speaker"></span><input aria-label="Громкость" id="level" type="range" min="0" max="100" value="100"><output id="percent">100%</output></label><div id="mediaHint" class="sub" hidden></div></div>
-<div id="player"></div>
 </section>
 <aside id="verification" aria-label="Проверка видео"></aside>
 <nav aria-label="Разделы"></nav>
+<form id="add"><input required type="url" aria-label="Ссылка на трек" placeholder="Ссылка на трек или видео" id="link"><button class="gold">Открыть</button><button type="button" id="queueLink">В очередь</button></form>
 <section id="content"></section>
-<footer>Настройки, очередь и история сохраняются в этом браузере.</footer>
+<footer><span>made &amp; designed<br>hlstrng</span><span>MUSIKOMI Web</span><span><a href="https://pay.cloudtips.ru/p/b49e44ca" target="_blank" rel="noopener">поддержать проект</a><br><a href="https://docs.google.com/forms/d/e/1FAIpQLSdjcedqlD87ec5eLSOxJJlTt8QQfu6_79ZcwUSBW38EwDAjMg/viewform?usp=publish-editor" target="_blank" rel="noopener">жалобы и предложения</a></span></footer>
 </main>
 <dialog id="widgetDialog">
 <button class="close" aria-label="Закрыть">×</button><h2>Виджет OBS</h2>
@@ -44,7 +45,7 @@
 <p>При копировании включится передача через публичный сервер EMQX. Браузер шифрует данные трека, имя заказчика и оформление. Ссылка содержит ключ. Не показывайте её на стриме.</p>
 <div class="actions"><button id="copyWidget" class="gold">Скопировать ссылку</button><button id="demoWidget">Проверить в OBS</button></div>
 <p id="relayStatus" role="status"></p><button id="revokeWidget">Отключить и сбросить ссылку</button>
-<p>Без заказа источник прозрачен. Для локального подключения без внешнего сервера откройте «Аккаунты и OBS».</p>
+<p>Без заказа источник прозрачен.</p>
 </dialog>
 <dialog id="signin"><h2>Вход в Twitch</h2><p>Откройте Twitch и введите одноразовый код в своей учётной записи.</p><strong id="code"></strong><p><a id="activate" target="_blank" rel="noopener noreferrer">Открыть Twitch ↗</a></p><button id="dismiss">Закрыть</button></dialog>
-</body></html>
+<dialog id="info"></dialog></body></html>

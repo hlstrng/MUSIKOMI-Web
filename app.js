@@ -2,7 +2,7 @@ import {sourceURL,sendFrame,readFrame,validOrigin} from "./players.js";
 import {service,callback,donationLogin,donationLogout} from "./services.js";
 import {icon} from "./icons.js";
 import {newSecret,relay} from "./relay.js";
-import {Twitch,command} from "./twitch.js?v=5";
+import {Twitch,command} from "./twitch.js?v=6";
 import {Overlay} from "./obs.js?v=4";
 import {media,identify,checkOrder,insert,enrich,playlist,diskAudio,isDisk} from "./orders.js";
 import {openLibrary,archive,settle,unresolved,reorder} from "./library.js?v=4";

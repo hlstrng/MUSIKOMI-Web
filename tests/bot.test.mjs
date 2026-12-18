@@ -195,3 +195,26 @@ test("Повторная доставка !м.отмена не отменяет
   assert.deepEqual(owners,["viewer","viewer"]);
   assert.equal(answers.length,2);
 });
+
+test("!м.рейтинг отправляет две отдельные реплики даже при длинных названиях",async()=>{
+  for(const size of [0,3]) {
+    const orders=Array.from({length:size},(_,i)=>({status:"completed",twitch_user_id:String(i),
+      twitch_login:"viewer"+i,points:200,title:"song"+i+"🎵".repeat(250)}));
+    const replies=[];
+    const bot=new Twitch({answer:(t,u)=>command(t,u,[],null,orders)});
+    Object.assign(bot,{running:true,id:"42",session:"active",owner:async()=>"active",
+      api:async(path,q,method,body)=>{replies.push(body);return {data:[{is_sent:true}]};}});
+    const event={...msg,message:{text:"!М.Рейтинг"}};
+    await bot.receive(chat,event,"active");
+    await bot.receive(chat,event,"active");
+    assert.equal(replies.length,2);
+    for(const [i,label] of ["Пользователи: ","Треки: "].entries()) {
+      const reply=replies[i];
+      assert.equal(reply.reply_parent_message_id,event.message_id);
+      assert.ok(reply.message.startsWith("-MUSIKOMI- "+label));
+      assert.ok(reply.message.length<=495);
+      assert.ok(reply.message.includes(size?"3 - ":"пока нет заказов"));
+      assert.ok(reply.message.isWellFormed());
+    }
+  }
+});

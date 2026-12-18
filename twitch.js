@@ -19,6 +19,19 @@ function oauth(endpoint,params) {
   return request(auth+endpoint,{method:"POST",body:new URLSearchParams({client_id:client,...params})});
 }
 
+const chatPrefix="-MUSIKOMI- ";
+const messageLimit=495;
+function ratingLine(label,entries) {
+  if(!entries.length)return label+"пока нет заказов";
+  const names=entries.map(([name])=>name.replace(/\s+/g," ").trim());
+  const format=values=>label+values.map((name,i)=>(i+1)+" - "+name+" ("+entries[i][1]+")").join(", ");
+  const budget=messageLimit-chatPrefix.length;
+  const line=format(names);
+  if(line.length<=budget)return line;
+  const width=Math.floor((budget-format(names.map(()=>"")).length)/names.length);
+  return format(names.map(name=>name.length<=width?name:name.slice(0,width-1).replace(/[\uD800-\uDBFF]$/,"")+"…"));
+}
+
 export function command(text,user,queue,current,orders) {
   const cmd=text.trim().toLowerCase();
   if (cmd==="!м.трек") return current ? "«"+current.title+"»"+(current.artists?" — "+current.artists:"")+
@@ -42,11 +55,17 @@ export function command(text,user,queue,current,orders) {
     if (personal || o.status==="completed") people.set(o.twitch_user_id,person);
     tracks.set(o.title,(tracks.get(o.title)||0)+1);
   }
-  const top=[...tracks].sort((a,b)=>b[1]-a[1]).slice(0,3).map(([name,n])=>name+" ("+n+")");
-  const users=[...people.values()].sort((a,b)=>b.points-a.points||b.count-a.count).slice(0,3)
-    .map(p=>p.name+" ("+p.count+" заказов, "+p.points+" баллов)");
-  return (personal ? "Ваш профиль: всего заказов — "+list.length+", выполнено — "+completed+", баллов — "+total :
-    "Пользователи: "+(users.join(", ")||"пока нет заказов"))+". Топ треков: "+(top.join(", ")||"пока нет заказов");
+  const top=[...tracks].sort((a,b)=>b[1]-a[1]).slice(0,3);
+  if(personal) {
+    const titles=top.map(([name,n])=>name+" ("+n+")");
+    return "Ваш профиль: всего заказов — "+list.length+", выполнено — "+completed+", баллов — "+total+
+      ". Топ треков: "+(titles.join(", ")||"пока нет заказов");
+  }
+  const users=[...people.values()].sort((a,b)=>b.points-a.points||b.count-a.count).slice(0,3);
+  return [
+    ratingLine("Пользователи: ",users.map(p=>[p.name,p.count+" заказов, "+p.points+" баллов"])),
+    ratingLine("Треки: ",top.map(([name,n])=>[name,n+" заказов"]))
+  ];
 }
 
 export class Twitch {
@@ -159,7 +178,7 @@ export class Twitch {
   async send(text,parent) {
     await this.guard();
     const response=await this.api("chat/messages",{},"POST",{broadcaster_id:this.id,sender_id:this.id,
-      message:("-MUSIKOMI- "+text).slice(0,495),reply_parent_message_id:parent});
+      message:(chatPrefix+text).slice(0,messageLimit),reply_parent_message_id:parent});
     if (response.data[0]?.is_sent===false) throw Error(response.data[0].drop_reason?.message||"Twitch отклонил сообщение");
   }
   async finish(order,cancel) {
@@ -203,7 +222,12 @@ export class Twitch {
         await this.guard();
         const result=await this.ui.cancelLast(event.chatter_user_id);
         await this.send(result,event.message_id);
-      } else await this.send(reply,event.message_id);
+      } else {
+        for(const message of Array.isArray(reply)?reply:[reply]) {
+          if(session!==this.session)break;
+          await this.send(message,event.message_id);
+        }
+      }
     } else if (type===points && event.reward.id===this.reward) {
       if (!event.id || this.receipts.has(event.id)) return;
       this.receipts.add(event.id);

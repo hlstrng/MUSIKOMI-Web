@@ -174,7 +174,13 @@ function display(order,existing=null) {
     };
     frame.src=url.href;
   }
-  if (!existing) $("player").replaceChildren(frame);
+  if (!existing) {
+    $("player").replaceChildren(frame);
+    // YouTube can begin playback while slow secondary resources delay iframe.onload.
+    if(track.VideoId?.startsWith("youtube:")) setTimeout(()=>{
+      if(playing===order && !frame.dataset.ready) control("volume");
+    },220);
+  }
   $("pinbar").hidden=!!order.disk||!!order.widget;
   $("link").value=order.url;
   $("title").value=order.title;
@@ -322,16 +328,24 @@ window.addEventListener("message",e=>{
       control("volume");
     }
     if(m.info) {
-      if(m.info.playerState===1) frame.dataset.started="yes";
+      const sample=m.info.currentTime;
+      const delta=sample-Number(frame.dataset.sample);
+      const moving=delta>0.02 && delta<2 && m.info.playerState===undefined;
+      if(Number.isFinite(sample)) frame.dataset.sample=String(sample);
+      if(m.info.playerState===1 || moving) frame.dataset.started="yes";
       if(m.info.playerState===0 && frame.dataset.started) {
         delete frame.dataset.started;
         next().catch(report);
         return;
       }
-      position(m.info.currentTime??(seek.disabled?0:undefined),m.info.duration,[1,2].includes(m.info.playerState)?m.info.playerState===2:undefined);
+      position(m.info.currentTime??(seek.disabled?0:undefined),m.info.duration,[1,2].includes(m.info.playerState)?m.info.playerState===2:moving?false:undefined);
     }
   }
-  if(e.origin==="https://www.youtube.com" && m?.event==="onStateChange" && [1,2].includes(m.info)) position(null,null,m.info===2);
+  if(e.origin==="https://www.youtube.com" && m?.event==="onStateChange" && [1,2].includes(m.info)) {
+    if(m.info===1) frame.dataset.started="yes";
+    else delete frame.dataset.sample;
+    position(null,null,m.info===2);
+  }
   if (state?.ended ||
       (e.origin==="https://www.youtube.com" && m?.event==="onStateChange" && m.info===0)) next().catch(report);
 });

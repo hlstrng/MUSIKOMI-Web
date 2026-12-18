@@ -66,6 +66,7 @@ function position(at,duration,stopped) {
     $("toggle").title=paused?"Воспроизвести":"Пауза";
     glyph("toggle",paused?"PlayerPlayGlyph":"PlayerPauseGlyph");
   }
+  if(!Number.isFinite(duration)&&!seek.disabled) duration=Number(seek.max);
   if(!Number.isFinite(duration)||duration<=0||!Number.isFinite(at)||seek.matches(":active")) return;
   seek.disabled=false;
   seek.max=duration;
@@ -118,9 +119,16 @@ function control(action="volume",level,seconds) {
   if (origin==="https://www.youtube.com") {
     const send=(func,args=[])=>frame.contentWindow.postMessage(JSON.stringify({event:"command",func,args}),origin);
     if (!frame.dataset.listening) {
-      frame.contentWindow.postMessage(JSON.stringify({event:"listening",id:1}),origin);
-      for(const event of ["onStateChange","onError","onAutoplayBlocked"]) send("addEventListener",[event]);
-      frame.dataset.listening="true";
+      const handshake=crypto.randomUUID();
+      frame.dataset.listening=handshake;
+      let attempts=0;
+      const listen=()=>{
+        if(frame.dataset.listening!==handshake || frame.dataset.ready || !frame.isConnected || frame.parentNode!==$("player")) return;
+        frame.contentWindow.postMessage(JSON.stringify({event:"listening",id:1}),origin);
+        if(++attempts<18) setTimeout(listen,550);
+        else helpPlayer("YouTube не отвечает. Проверьте воспроизведение внутри видео.");
+      };
+      listen();
     }
     send("setVolume",[volume]);
     if (action==="seek") send("seekTo",[seconds,true]);
@@ -157,7 +165,7 @@ function display(order,existing=null) {
     if(order.widget) frame.className="playlistFrame";
     frame.onload=()=>{
       if(version!==playbackVersion) return;
-      if(url.hostname==="www.youtube.com") delete frame.dataset.listening;
+      if(url.hostname==="www.youtube.com" && !frame.dataset.ready) delete frame.dataset.listening;
       if(!frame.dataset.started && !frame.dataset.sent) control("play");
       setTimeout(()=>{
         if(playing===order && !frame.dataset.ready && url.hostname!=="www.youtube.com")
@@ -306,8 +314,23 @@ window.addEventListener("message",e=>{
   if(state?.ended && playing?.widget) return;
   if(e.origin==="https://www.youtube.com" && m?.event==="onError") helpPlayer("YouTube не разрешил воспроизведение этого видео.");
   if(e.origin==="https://www.youtube.com" && m?.event==="onAutoplayBlocked") helpPlayer("Нажмите воспроизведение в окне YouTube.");
-  if(e.origin==="https://www.youtube.com" && m?.event==="infoDelivery" && m.info)
-    position(m.info.currentTime,m.info.duration,[1,2].includes(m.info.playerState)?m.info.playerState===2:undefined);
+  if(e.origin==="https://www.youtube.com" && ["initialDelivery","onReady","infoDelivery"].includes(m?.event)) {
+    if(!frame.dataset.ready && (m.event!=="infoDelivery" || m.info?.duration>0)) {
+      frame.dataset.ready=e.origin;
+      for(const event of ["onStateChange","onError","onAutoplayBlocked"])
+        frame.contentWindow.postMessage(JSON.stringify({event:"command",func:"addEventListener",args:[event]}),e.origin);
+      control("volume");
+    }
+    if(m.info) {
+      if(m.info.playerState===1) frame.dataset.started="yes";
+      if(m.info.playerState===0 && frame.dataset.started) {
+        delete frame.dataset.started;
+        next().catch(report);
+        return;
+      }
+      position(m.info.currentTime??(seek.disabled?0:undefined),m.info.duration,[1,2].includes(m.info.playerState)?m.info.playerState===2:undefined);
+    }
+  }
   if(e.origin==="https://www.youtube.com" && m?.event==="onStateChange" && [1,2].includes(m.info)) position(null,null,m.info===2);
   if (state?.ended ||
       (e.origin==="https://www.youtube.com" && m?.event==="onStateChange" && m.info===0)) next().catch(report);
@@ -569,9 +592,10 @@ async function receiveOrder(event,donation=false) {
     const source=order.yandex_track_id.split(":").length===1?"yandex":order.yandex_track_id.split(":")[0];
     const enabled=setting("source_"+source);
     const banned=key=>!!profile.data.bans[key]?.value;
-    if((enabled===true||enabled==="1") && !banned("user:"+order.twitch_user_id) && !banned("track:"+order.yandex_track_id))
-    try { await enrich(order,true); }
-    catch { notify("Не удалось загрузить метаданные. Проверьте доступность трека."); }
+    if((enabled===true||enabled==="1") && !banned("user:"+order.twitch_user_id) && !banned("track:"+order.yandex_track_id)) {
+      try { await enrich(order,true); }
+      catch { notify("Не удалось загрузить метаданные. Проверьте доступность трека."); }
+    }
     reason=checkOrder(order,setting,banned);
   }
   if (reason) {
